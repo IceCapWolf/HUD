@@ -42,7 +42,9 @@ function arrow(){
  if(windFrom===null)return;
  $('arrow').style.transform=`rotate(${windFrom+180-(heading??0)}deg)`;
  const names=['N','NE','E','SE','S','SW','W','NW'];
- $('wdir').textContent=`mph from ${names[Math.round(windFrom/45)%8]}, ${heading===null?'arrow: north up':'arrow: ahead up'}`;
+ const sides=['ahead','front right','your right','back right','behind','back left','your left','front left'];
+ const side=sides[Math.round(((windFrom-(heading??0)+360)%360)/45)%8];
+ $('wdir').textContent=heading===null?`mph from ${names[Math.round(windFrom/45)%8]}`:`mph from ${side}`;
 }
 async function weather(c){
  if(busy||Date.now()-fetched<120000)return;busy=true;
