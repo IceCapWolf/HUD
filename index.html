@@ -1,0 +1,81 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000"><title>Drive HUD</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#8dffd0;font-family:"Roboto Condensed","Arial Narrow",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#hud{height:100%;display:grid;grid-template-rows:1fr auto;padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));text-align:center}
+#hud.mirror{transform:scaleY(-1)}
+#speed{align-self:center;font-size:min(48vw,52vh);font-weight:700;line-height:.9}
+small{display:block;font-size:20px;opacity:.75}
+.row{display:grid;grid-template-columns:1fr 1fr;align-items:end;gap:12px}
+.v{font-size:min(13vw,14vh);font-weight:700;color:#fff}
+#arrow{width:min(14vw,15vh);fill:#ffc247}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:12px;padding:10px;background:#000}
+button{font:inherit;font-size:18px;padding:10px 18px;background:#000;color:#8dffd0;border:1px solid #8dffd0;border-radius:6px}
+#main{display:flex;flex-direction:column;justify-content:center;min-height:0}
+#bottom{padding-bottom:70px}
+#msg{min-height:22px;font-size:16px;color:#ffc247}
+@media(orientation:landscape){#hud{grid-template-rows:none;grid-template-columns:3fr 2fr;align-items:center}#speed{font-size:min(32vw,62vh)}}
+</style></head><body>
+<div id="hud">
+ <div id="main"><div id="speed">--</div><small>mph</small></div>
+ <div id="bottom">
+  <div class="row">
+   <div><svg id="arrow" viewBox="-12 -12 24 24"><path d="M0-11 8 9 0 5-8 9Z"/></svg>
+    <div class="v" id="wind">--</div><small id="wdir">wind, mph</small></div>
+   <div><div class="v" id="elev">--</div><small>elevation, ft</small></div>
+  </div>
+  <div id="msg">Tap Start and allow location</div>
+ </div>
+</div>
+<nav><button id="start">Start</button><button id="mirror">Mirror for windshield</button></nav>
+<script>
+const $=id=>document.getElementById(id);
+let last,heading=null,windFrom=null,fetched=0,busy=false,lock,started=false,lastFix=0;
+const rad=d=>d*Math.PI/180;
+function dist(a,b){const x=rad(b.longitude-a.longitude)*Math.cos(rad((a.latitude+b.latitude)/2)),y=rad(b.latitude-a.latitude);return Math.hypot(x,y)*6371000}
+function bearing(a,b){const x=(b.longitude-a.longitude)*Math.cos(rad(a.latitude)),y=b.latitude-a.latitude;return (Math.atan2(x,y)*180/Math.PI+360)%360}
+function arrow(){
+ if(windFrom===null)return;
+ $('arrow').style.transform=`rotate(${windFrom+180-(heading??0)}deg)`;
+ const names=['N','NE','E','SE','S','SW','W','NW'];
+ $('wdir').textContent=`mph from ${names[Math.round(windFrom/45)%8]}, ${heading===null?'arrow: north up':'arrow: ahead up'}`;
+}
+async function weather(c){
+ if(busy||Date.now()-fetched<120000)return;busy=true;
+ try{
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${c.latitude}&longitude=${c.longitude}&current=wind_speed_10m,wind_direction_10m&wind_speed_unit=mph`);
+  if(!r.ok)throw 0;
+  const d=await r.json();
+  $('wind').textContent=Math.round(d.current.wind_speed_10m);
+  windFrom=d.current.wind_direction_10m;
+  $('elev').textContent=Math.round(d.elevation*3.28084).toLocaleString();
+  fetched=Date.now();$('msg').textContent='';arrow();
+ }catch(e){fetched=Date.now()-105000;$('msg').textContent='No weather signal, retrying. Wind and elevation may be old.'}
+ busy=false;
+}
+function fix(p){
+ const c=p.coords;lastFix=Date.now();
+ let v=c.speed;
+ if(v===null&&last){const t=(p.timestamp-last.timestamp)/1000;if(t>0)v=dist(last.coords,c)/t}
+ if(c.accuracy>50)$('msg').textContent='Weak GPS signal';
+ else if($('msg').textContent.includes('GPS')||$('msg').textContent.includes('allow'))$('msg').textContent='';
+ const mph=v===null?null:v*2.23694;
+ $('speed').textContent=mph===null?'--':mph<2?0:Math.round(mph);
+ if(mph>5){
+  if(c.heading!==null&&!isNaN(c.heading))heading=c.heading;
+  else if(last&&dist(last.coords,c)>5)heading=bearing(last.coords,c);
+ }
+ last=p;arrow();weather(c);
+}
+async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+$('start').onclick=()=>{
+ document.documentElement.requestFullscreen?.().catch(()=>{});awake();
+ if(started)return;started=true;$('msg').textContent='Waiting for GPS';$('start').textContent='Full screen';
+ navigator.geolocation.watchPosition(fix,e=>{$('speed').textContent='--';$('msg').textContent=e.code===1?'Location blocked. Allow it in Chrome site settings, then reload.':'Searching for GPS'},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+};
+$('mirror').onclick=()=>$('hud').classList.toggle('mirror');
+setInterval(()=>{if(started&&lastFix&&Date.now()-lastFix>10000&&last&&(last.coords.speed??0)>2){$('speed').textContent='--';$('msg').textContent='GPS signal lost'}},2000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&started)awake()});
+</script></body></html>
